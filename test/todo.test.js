@@ -189,3 +189,66 @@ test('the web API lists, toggles, and promotes to-dos', async () => {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('a promoted to-do cannot be marked done or reopened, in the store, CLI, and web API', async () => {
+  const root = await temporaryDirectory();
+  command(root, 'init');
+  const todo = command(root, 'todo', 'add', 'Promoted item', '--owner', 'worker', '--as', 'firstmate').todo;
+  const promoted = command(root, 'todo', 'promote', todo.id, '--as', 'firstmate');
+  assert.match(failure(root, 'todo', 'done', todo.id, '--as', 'worker'), /promoted to ticket .* can no longer be marked done or reopened/);
+  assert.match(failure(root, 'todo', 'reopen', todo.id, '--as', 'worker'), /promoted to ticket .* can no longer be marked done or reopened/);
+  const board = await BoardStore.open(root);
+  await assert.rejects(board.setTodoStatus(todo.id, 'done', { actor: 'worker' }), /promoted to ticket/);
+  const stored = (await board.listTodos({ all: true })).find((item) => item.id === todo.id);
+  assert.equal(stored.status, 'open');
+  assert.equal(stored.promotedTo, promoted.ticket.id);
+
+  const workspaceFile = path.join(root, 'fleet-workspace.json');
+  const { server, url, csrfToken } = await startWebServer({ cwd: root, workspaceFile, port: 0 });
+  try {
+    const created = await fetch(url + '/api/projects', { method: 'POST', headers: { 'content-type': 'application/json', 'x-crewboard-csrf': csrfToken }, body: JSON.stringify({ name: 'Promoted', boardPath: root }) });
+    const projectId = (await created.json()).project.id;
+    const patched = await fetch(url + '/api/projects/' + projectId + '/todos/' + todo.id, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-crewboard-csrf': csrfToken }, body: JSON.stringify({ status: 'done' }) });
+    assert.equal(patched.status, 400);
+    assert.match((await patched.json()).error.message, /promoted to ticket/);
+    const script = await (await fetch(url + '/assets/app.js')).text();
+    assert.match(script, /todo-ticket-link/);
+    assert.doesNotMatch(script, /promoted\s*\?\s*'<label class="todo-check"/);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('a failed promote rolls back the ticket, the to-do, and the ticket-created activity event', async () => {
+  const root = await temporaryDirectory();
+  await BoardStore.initialize(root);
+  const board = await BoardStore.open(root);
+  const { todo } = await board.addTodo({ text: 'Rollback me', owner: 'worker', actor: 'firstmate' });
+  const before = (await board.activity(0)).events.map((event) => event.id);
+
+  const originalAppend = board.appendEvent.bind(board);
+  board.appendEvent = async (action, options) => {
+    if (action === 'todo-promoted') throw new Error('simulated to-do save failure');
+    return originalAppend(action, options);
+  };
+  await assert.rejects(board.promoteTodo(todo.id, { actor: 'firstmate' }), /simulated to-do save failure/);
+  board.appendEvent = originalAppend;
+
+  const reopened = await BoardStore.open(root);
+  assert.equal((await reopened.listTickets()).length, 0);
+  assert.equal((await fs.readdir(path.join(root, '.crewboard', 'tickets'))).length, 0);
+  const stored = (await reopened.listTodos({ all: true })).find((item) => item.id === todo.id);
+  assert.equal(stored.promotedTo, null);
+  const events = (await reopened.activity(0)).events;
+  assert.equal(events.some((event) => event.action === 'ticket-created'), false);
+  assert.equal(events.some((event) => event.action === 'todo-promoted'), false);
+  const compensation = events.at(-1);
+  assert.equal(compensation.action, 'ticket-deleted');
+  assert.equal(compensation.data.reason, 'todo-promote-rolled-back');
+  assert.equal(compensation.data.revertedEventIds.length, 1);
+  assert.equal(before.includes(compensation.data.revertedEventIds[0]), false);
+
+  const retried = await reopened.promoteTodo(todo.id, { actor: 'firstmate' });
+  assert.equal(retried.todo.promotedTo, retried.ticket.id);
+  assert.equal((await reopened.listTickets()).length, 1);
+});

@@ -121,7 +121,7 @@ To-dos are lightweight items that do not need a full ticket. Each to-do stores a
 
 `crewboard inbox --as <handle>` ends with a short list of that handle's open to-dos.
 
-Promoting a to-do creates a ticket whose title is the to-do text and whose assignee is the to-do owner. The ticket links back with `crewboard-todo:<todo-id>`, and the to-do records the new ticket id in `promotedTo`. A to-do can be promoted only once. Promoted and done to-dos are hidden from the default list and appear with `--all`.
+Promoting a to-do creates a ticket whose title is the to-do text and whose assignee is the to-do owner. The ticket links back with `crewboard-todo:<todo-id>`, and the to-do records the new ticket id in `promotedTo`. A to-do can be promoted only once. After promotion, the to-do can no longer be marked done or reopened, and the web view replaces its checkbox with a link to the ticket. If saving the to-do fails after the ticket is created, the ticket is removed and a `ticket-deleted` event hides the rolled-back `ticket-created` event. Promoted and done to-dos are hidden from the default list and appear with `--all`.
 
 The web board has a To-dos view with checkbox toggling, an owner filter for each handle, due dates with overdue highlighting, an add form, and a Promote button.
 

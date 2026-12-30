@@ -252,8 +252,11 @@ function todoRow(item, todo) {
   const due = todo.due
     ? '<span class="chip ' + (todo.overdue ? 'todo-overdue' : '') + '">due ' + escapeHtml(todo.due) + (todo.overdue ? ' (overdue)' : '') + '</span>'
     : '<span class="chip">no due date</span>';
+  const check = promoted
+    ? '<button type="button" class="todo-check todo-ticket-link" data-open-ticket="' + escapeHtml(todo.promotedTo) + '" data-project="' + escapeHtml(item.id) + '" title="Promoted to ticket ' + escapeHtml(todo.promotedTo) + '"><span class="todo-promoted-mark" aria-hidden="true">&#8599;</span><span class="todo-text">' + escapeHtml(todo.text) + '</span></button>'
+    : '<label class="todo-check"><input type="checkbox" data-todo-toggle="' + escapeHtml(todo.id) + '" data-todo-project="' + escapeHtml(item.id) + '" ' + checked + ' aria-label="Mark ' + escapeHtml(todo.text) + ' ' + (todo.status === 'done' ? 'open' : 'done') + '"><span class="todo-text">' + escapeHtml(todo.text) + '</span></label>';
   return '<li class="todo-row ' + (todo.status === 'done' ? 'done' : '') + (promoted ? ' promoted' : '') + '">'
-    + '<label class="todo-check"><input type="checkbox" data-todo-toggle="' + escapeHtml(todo.id) + '" data-todo-project="' + escapeHtml(item.id) + '" ' + checked + ' aria-label="Mark ' + escapeHtml(todo.text) + ' ' + (todo.status === 'done' ? 'open' : 'done') + '"><span class="todo-text">' + escapeHtml(todo.text) + '</span></label>'
+    + check
     + '<div class="todo-meta"><span class="todo-id">' + escapeHtml(todo.id) + '</span>'
     + (todo.owner ? '<span class="chip">@' + escapeHtml(todo.owner) + '</span>' : '<span class="chip">no owner</span>')
     + due

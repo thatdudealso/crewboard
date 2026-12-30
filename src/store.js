@@ -101,7 +101,7 @@ function parseTicket(contents, filePath) {
 
 function visibleEvents(events) {
   const reverted = new Set(events
-    .filter((event) => event.action === 'transfer-rolled-back')
+    .filter((event) => event.action === 'transfer-rolled-back' || event.action === 'ticket-deleted')
     .flatMap((event) => event.data?.revertedEventIds || []));
   return events.filter((event) => !reverted.has(event.id));
 }
@@ -820,6 +820,9 @@ export class BoardStore {
 
   async setTodoStatus(id, status, { actor = null } = {}) {
     return this.mutateTodo(id, actor, async ({ who, todos, current }) => {
+      if (current.promotedTo) {
+        throw new Error('To-do ' + current.id + ' was promoted to ticket ' + current.promotedTo + ' and can no longer be marked done or reopened. Update the ticket instead.');
+      }
       if (current.status === status) return { todo: decorateTodo(current), event: null, unchanged: true };
       const next = status === 'done'
         ? { ...current, status, doneAt: now(), doneBy: who }
@@ -887,7 +890,22 @@ export class BoardStore {
         const saved = await this.saveTodo(todos, current, next, 'todo-promoted', who, { ticketId: created.ticket.id, owner: current.owner });
         return { ...saved, ticket: created.ticket };
       } catch (error) {
-        await fs.unlink(path.join(this.ticketsPath, ticketFileName(created.ticket.id))).catch(() => {});
+        const rollbackFailures = [];
+        await writeTodos(this.path, todos).catch((failure) => rollbackFailures.push(failure));
+        await fs.unlink(path.join(this.ticketsPath, ticketFileName(created.ticket.id))).catch((failure) => {
+          if (failure.code !== 'ENOENT') rollbackFailures.push(failure);
+        });
+        const written = await this.readEvents().catch(() => []);
+        const revertedEventIds = written
+          .filter((event) => (event.action === 'ticket-created' && event.ticketId === created.ticket.id)
+            || (event.action === 'todo-promoted' && event.data?.todoId === current.id && event.data?.ticketId === created.ticket.id))
+          .map((event) => event.id);
+        await this.appendEvent('ticket-deleted', {
+          ticketId: created.ticket.id,
+          actor: who,
+          data: { reason: 'todo-promote-rolled-back', todoId: current.id, revertedEventIds },
+        }).catch((failure) => rollbackFailures.push(failure));
+        if (rollbackFailures.length) throw new AggregateError([error, ...rollbackFailures], 'Promoting to-do ' + current.id + ' failed and the rollback was incomplete.');
         throw error;
       }
     });
