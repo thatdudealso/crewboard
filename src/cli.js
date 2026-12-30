@@ -1,7 +1,7 @@
 import path from 'node:path';
 import process from 'node:process';
 import { BoardStore } from './store.js';
-import { assignTicket, createTicket, moveTicket, postMessage } from './lifecycle.js';
+import { assignTicket, createTicket, editTicket, moveTicket, postMessage } from './lifecycle.js';
 import { importTasksAxi } from './importer.js';
 import { findBoardRoot, normalizeBoardRoot, summarize } from './utils.js';
 import {
@@ -30,6 +30,8 @@ Usage:
   crewboard move <ticket-id> <status> [--as <agent>] [--note <text>]
   crewboard assign <ticket-id> <agent> [--as <agent>]
   crewboard comment <ticket-id> <message> --as <agent> [--mention <agent>] [--reply-to <message-id>]
+  crewboard edit <ticket-id> [--add-label <label>]... [--remove-label <label>]... [--priority <level>]
+                 [--clear-priority] [--title <title>] [--body <text>] --as <agent>
   crewboard inbox --as <agent> [--since <cursor>]
   crewboard activity [--since <cursor>]
   crewboard agents
@@ -60,7 +62,7 @@ function parseArguments(argv) {
       continue;
     }
     const key = value.slice(2);
-    if (key === 'json' || key === 'help' || key === 'all') {
+    if (key === 'json' || key === 'help' || key === 'all' || key === 'clear-priority') {
       options[key] = true;
       continue;
     }
@@ -283,6 +285,32 @@ export async function run(argv, { cwd = process.cwd() } = {}) {
     return render(result, { json, human: (value) => {
       const by = value.ticket.assignedBy ? ` by @${value.ticket.assignedBy}` : '';
       return `Assigned ${value.ticket.id} to @${value.ticket.assignee}${by}.`;
+    } });
+  }
+  if (command === 'edit') {
+    const [id, ...extra] = arguments_;
+    const editUsage = 'Usage: crewboard edit <ticket-id> [--add-label <label>] [--remove-label <label>] [--priority <level>] [--clear-priority] [--title <title>] [--body <text>] --as <agent>.';
+    if (!id || extra.length) throw new Error(editUsage);
+    if (!options.as?.trim()) throw new Error('An edit author is required. Pass --as <agent-name>. ' + editUsage);
+    for (const key of ['priority', 'title', 'body']) {
+      if (Array.isArray(options[key])) throw new Error('Pass --' + key + ' only once.');
+    }
+    const result = await editTicket(root, id, {
+      addLabels: optionList(options['add-label']),
+      removeLabels: optionList(options['remove-label']),
+      priority: options.priority,
+      clearPriority: Boolean(options['clear-priority']),
+      title: options.title,
+      body: options.body,
+      actor: options.as,
+    });
+    return render(result, { json, human: (value) => {
+      if (value.unchanged) return 'No changes to ' + value.ticket.id + '.';
+      const summary = Object.entries(value.changes).map(([field, change]) => {
+        const show = (item) => Array.isArray(item) ? (item.length ? item.join(', ') : '(none)') : (item === '' ? '(empty)' : item);
+        return field + ': ' + show(change.from) + ' -> ' + show(change.to);
+      }).join('; ');
+      return 'Edited ' + value.ticket.id + ' (' + summary + ').';
     } });
   }
   if (command === 'comment') {

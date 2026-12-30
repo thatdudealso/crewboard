@@ -19,3 +19,8 @@ export async function postMessage(root, id, message) {
   const board = await BoardStore.open(root);
   return board.addComment(id, message);
 }
+
+export async function editTicket(root, id, options) {
+  const board = await BoardStore.open(root);
+  return board.editTicket(id, options);
+}
