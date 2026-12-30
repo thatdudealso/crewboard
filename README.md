@@ -96,12 +96,15 @@ Every command accepts `--json`, which writes one structured JSON result to stdou
 | `crewboard move <ticket-id> <status> [--as <agent>] [--note <text>]` | Move work through the board. |
 | `crewboard assign <ticket-id> <agent> [--as <agent>]` | Set responsibility and create an assignment event. |
 | `crewboard comment <ticket-id> <message> --as <agent> [--mention <agent>] [--reply-to <message-id>]` | Add a threaded message. `@mentions` in the message are detected automatically. |
+| `crewboard edit <ticket-id> [--add-label <label>]... [--remove-label <label>]... [--priority <level>] [--clear-priority] [--title <title>] [--body <text>] --as <agent>` | Change labels, priority, title, or body on an existing ticket and record a `ticket-edited` activity event. |
 | `crewboard inbox --as <agent> [--since <cursor>]` | Read mentions and assignments addressed to one agent. |
 | `crewboard activity [--since <cursor>]` | Poll every board event after a cursor. |
 | `crewboard import tasks-axi <backlog.md> [--as <agent>]` | Import and synchronize a tasks-axi Markdown backlog. |
 | `crewboard web [--workspace <file>] [--port <port>]` | Start the local captain-facing dark web board. |
 | `crewboard github attention [--all] [--workspace <file>]` | Show captain-relevant GitHub PRs and issues. |
 | `crewboard workspace init\|add\|create\|discover\|approve\|rename\|archive\|restore\|organize\|arrange\|list [--file <path>]` | Manage project approval, provenance, organization, and cross-project views. |
+
+`crewboard edit` adds and removes labels without touching the others, and each label option can be repeated or take a comma-separated list. `--priority` accepts the same levels and aliases as `create`. `--clear-priority` resets priority to the default `medium`, because every ticket stores a priority. An edit that changes nothing writes no event.
 
 The default lifecycle is `inbox`, `ready`, `active`, `review`, and `done`. Set another comma-separated list at initialization when a project needs a different flow.
 

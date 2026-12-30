@@ -573,6 +573,53 @@ export class BoardStore {
     }));
   }
 
+  async editTicket(id, { addLabels = [], removeLabels = [], priority, clearPriority = false, title, body, actor = null } = {}) {
+    return this.withMutationLock(async () => {
+      if (!actor?.trim()) throw new Error('An edit author is required. Pass --as <agent-name>.');
+      if (priority !== undefined && clearPriority) throw new Error('Pass either --priority or --clear-priority, not both.');
+      const additions = cleanList(addLabels);
+      const removals = cleanList(removeLabels);
+      if (!additions.length && !removals.length && priority === undefined && !clearPriority && title === undefined && body === undefined) {
+        throw new Error('Nothing to edit. Pass --add-label, --remove-label, --priority, --clear-priority, --title, or --body.');
+      }
+      const tickets = await this.listTicketRecordsUnlocked({ includeArchived: true });
+      const current = resolveTicketQuery(id, tickets);
+      const before = {
+        title: current.title,
+        body: current.body ?? '',
+        labels: [...(current.labels ?? [])],
+        priority: current.priority ?? 'medium',
+      };
+      const changes = {};
+      if (title !== undefined) changes.title = title;
+      if (body !== undefined) changes.body = String(body);
+      if (additions.length || removals.length) {
+        const removed = new Set(removals);
+        changes.labels = cleanList([...before.labels.filter((label) => !removed.has(label)), ...additions]);
+      }
+      if (priority !== undefined) changes.priority = normalizePriority(priority);
+      else if (clearPriority) changes.priority = 'medium';
+      const after = {
+        title: changes.title !== undefined ? String(changes.title).trim() : before.title,
+        body: changes.body !== undefined ? changes.body.trim() : before.body,
+        labels: changes.labels ?? before.labels,
+        priority: changes.priority ?? before.priority,
+      };
+      const fields = Object.keys(before).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+      if (!fields.length) {
+        return { ticket: decorateTicket(current, tickets, this.config.columns), event: null, unchanged: true, changes: {} };
+      }
+      const eventChanges = {};
+      for (const field of fields) eventChanges[field] = { from: before[field], to: after[field] };
+      const result = await this.updateTicketUnlocked(current.id, changes, {
+        action: 'ticket-edited',
+        actor: actor.trim(),
+        eventData: { fields, changes: eventChanges },
+      });
+      return { ...result, unchanged: false, changes: eventChanges };
+    });
+  }
+
   async reorderTickets(ticketIds, { status = null, actor = null } = {}) {
     return this.withMutationLock(() => this.reorderTicketsUnlocked(ticketIds, { status, actor }));
   }
