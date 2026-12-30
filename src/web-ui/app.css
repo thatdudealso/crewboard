@@ -126,3 +126,25 @@ textarea { min-height: 120px; resize: vertical; }
   .detail-grid, .two-col, .row { grid-template-columns: 1fr; }
   .row.child-1, .row.child-2 { margin-left: 0; }
 }
+
+.todos-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.todos-filters { margin: 0; padding: 8px 10px; }
+.todo-show-all { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); min-height: var(--tap); text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.todo-show-all input { width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--ok); flex: none; }
+.todo-add { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+.todo-add input { width: auto; min-height: var(--tap); background: #101419; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+.todo-add input[name="text"] { flex: 1 1 260px; }
+.todo-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.todo-row { display: grid; grid-template-columns: minmax(180px, 1.3fr) minmax(0, 1fr) auto; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); padding: 8px 12px; }
+.todo-check { display: flex; align-items: center; gap: 10px; min-height: var(--tap); cursor: pointer; min-width: 0; text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 500; color: var(--text); }
+.todo-check input { width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--ok); flex: none; }
+.todo-text { overflow-wrap: break-word; }
+.todo-row.done .todo-text, .todo-row.promoted .todo-text { color: var(--muted); text-decoration: line-through; }
+.todo-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.todo-id { font-family: var(--mono); font-size: 11px; color: var(--quiet); }
+.chip.todo-overdue { color: var(--danger); border-color: var(--danger); }
+.todo-actions { justify-content: flex-end; }
+@media (max-width: 820px) { .todo-row { grid-template-columns: minmax(0, 1fr); } .todo-meta, .todo-actions { justify-content: flex-start; } }
+.todo-ticket-link { border: 0; background: transparent; padding: 0; text-align: left; box-shadow: none; }
+.todo-ticket-link:hover .todo-text { color: var(--text); text-decoration: underline; }
+.todo-promoted-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--muted); font-size: 12px; }

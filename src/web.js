@@ -126,6 +126,51 @@ async function api(request, response, workspaceFile, csrfToken, { parts }) {
       actor: body.actor || 'captain-web',
     }));
   }
+  if (parts[3] === 'todos') {
+    const { board } = await boardForProject(workspaceFile, projectId);
+    if (request.method === 'GET' && parts.length === 4) {
+      const query = new URL(request.url, 'http://127.0.0.1').searchParams;
+      return sendJson(response, 200, { todos: await board.listTodos({ owner: query.get('owner') || null, all: query.get('all') === '1' || query.get('all') === 'true' }) });
+    }
+    if (request.method === 'POST' && parts.length === 4) {
+      const body = await readBody(request);
+      return sendJson(response, 201, await board.addTodo({ text: body.text, owner: body.owner ?? null, due: body.due ?? null, actor: body.actor || 'captain-web' }));
+    }
+    if (parts.length < 5) return sendJson(response, 404, { error: { message: 'Unknown to-do API route.' } });
+    const todoId = parts[4];
+    if (request.method === 'PATCH' && parts.length === 5) {
+      const body = await readBody(request);
+      const actor = body.actor || 'captain-web';
+      let result = null;
+      if (body.status !== undefined) {
+        if (!['open', 'done'].includes(body.status)) throw new Error('To-do status must be open or done.');
+        result = await board.setTodoStatus(todoId, body.status, { actor });
+      }
+      const edit = {};
+      if (body.text !== undefined) edit.text = body.text;
+      if (body.due !== undefined) edit.due = body.due;
+      if (body.clearDue) edit.clearDue = true;
+      if (body.owner !== undefined) edit.owner = body.owner;
+      if (Object.keys(edit).length) result = await board.editTodo(todoId, { ...edit, actor });
+      if (!result) result = { todo: await board.getTodo(todoId), unchanged: true };
+      return sendJson(response, 200, result);
+    }
+    if (request.method === 'DELETE' && parts.length === 5) {
+      const body = await readBody(request);
+      return sendJson(response, 200, await board.removeTodo(todoId, { actor: body.actor || 'captain-web' }));
+    }
+    if (request.method === 'POST' && parts.length === 6 && parts[5] === 'promote') {
+      const body = await readBody(request);
+      return sendJson(response, 201, await board.promoteTodo(todoId, {
+        type: body.type || 'task',
+        labels: Array.isArray(body.labels) ? body.labels : body.labels ? String(body.labels).split(',') : [],
+        priority: body.priority,
+        parent: body.parent || null,
+        actor: body.actor || 'captain-web',
+      }));
+    }
+    return sendJson(response, 404, { error: { message: 'Unknown to-do API route.' } });
+  }
   if (parts[3] !== 'tickets' || !parts[4]) return sendJson(response, 404, { error: { message: 'Unknown project API route.' } });
   const ticketId = parts[4];
   const { board } = await boardForProject(workspaceFile, projectId);
@@ -189,6 +234,7 @@ function page(csrfToken) {
     <button class="nav-button" data-view="backlog">Backlog</button>
     <button class="nav-button" data-view="tree">Structure</button>
     <button class="nav-button" data-view="agents">Agents</button>
+    <button class="nav-button" data-view="todos">To-dos</button>
     <button class="nav-button" data-view="projects">Projects</button>
     <div class="nav-label">Active projects</div>
     <div id="project-nav"></div>

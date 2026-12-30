@@ -13,6 +13,18 @@ import {
 import { generateTicketId, LEGACY_TICKET_ID, resolveTicketQuery, slugifyTitle, ticketFileName } from './ids.js';
 import { withFileLock } from './lock.js';
 import { normalizePriority } from './priority.js';
+import {
+  decorateTodo,
+  generateTodoId,
+  localToday,
+  normalizeDueDate,
+  normalizeHandle,
+  readTodos,
+  resolveTodoQuery,
+  sortTodos,
+  todoLink,
+  writeTodos,
+} from './todos.js';
 import { DEFAULT_COLUMNS, cleanList, eventCursor, mentionsIn, now, pathExists } from './utils.js';
 
 const BOARD_DIRECTORY = '.crewboard';
@@ -89,7 +101,7 @@ function parseTicket(contents, filePath) {
 
 function visibleEvents(events) {
   const reverted = new Set(events
-    .filter((event) => event.action === 'transfer-rolled-back')
+    .filter((event) => event.action === 'transfer-rolled-back' || event.action === 'ticket-deleted')
     .flatMap((event) => event.data?.revertedEventIds || []));
   return events.filter((event) => !reverted.has(event.id));
 }
@@ -746,12 +758,166 @@ export class BoardStore {
     return { events: visibleEvents(events), cursor };
   }
 
+  async listTodos({ owner = null, all = false, today = localToday() } = {}) {
+    const handle = normalizeHandle(owner);
+    const todos = await readTodos(this.path);
+    return sortTodos(todos
+      .filter((todo) => all || (todo.status === 'open' && !todo.promotedTo))
+      .filter((todo) => !handle || todo.owner === handle)
+      .map((todo) => decorateTodo(todo, today)));
+  }
+
+  async getTodo(id) {
+    return decorateTodo(resolveTodoQuery(id, await readTodos(this.path)));
+  }
+
+  async addTodo({ text, owner = null, due = null, actor = null } = {}) {
+    return this.withMutationLock(async () => {
+      const createdBy = normalizeHandle(actor);
+      if (!createdBy) throw new Error('A to-do author is required. Pass --as <agent-name>.');
+      if (!text?.trim()) throw new Error('To-do text is required.');
+      const todos = await readTodos(this.path);
+      const timestamp = now();
+      const todo = {
+        id: generateTodoId(text, new Set(todos.map((item) => item.id))),
+        text: text.trim(),
+        status: 'open',
+        owner: normalizeHandle(owner) ?? createdBy,
+        due: normalizeDueDate(due),
+        createdBy,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        doneAt: null,
+        doneBy: null,
+        promotedTo: null,
+        promotedAt: null,
+      };
+      await writeTodos(this.path, [...todos, todo]);
+      const event = await this.appendEvent('todo-added', {
+        actor: createdBy,
+        data: { todoId: todo.id, text: todo.text, owner: todo.owner, due: todo.due },
+      });
+      return { todo: decorateTodo(todo), event };
+    });
+  }
+
+  async mutateTodo(id, actor, operation) {
+    return this.withMutationLock(async () => {
+      const who = normalizeHandle(actor);
+      if (!who) throw new Error('A to-do author is required. Pass --as <agent-name>.');
+      const todos = await readTodos(this.path);
+      const current = resolveTodoQuery(id, todos);
+      return operation({ who, todos, current });
+    });
+  }
+
+  async saveTodo(todos, current, next, action, who, data = {}) {
+    const updated = { ...next, updatedAt: now() };
+    await writeTodos(this.path, todos.map((todo) => (todo.id === current.id ? updated : todo)));
+    const event = await this.appendEvent(action, { actor: who, data: { todoId: current.id, ...data } });
+    return { todo: decorateTodo(updated), event, unchanged: false };
+  }
+
+  async setTodoStatus(id, status, { actor = null } = {}) {
+    return this.mutateTodo(id, actor, async ({ who, todos, current }) => {
+      if (current.promotedTo) {
+        throw new Error('To-do ' + current.id + ' was promoted to ticket ' + current.promotedTo + ' and can no longer be marked done or reopened. Update the ticket instead.');
+      }
+      if (current.status === status) return { todo: decorateTodo(current), event: null, unchanged: true };
+      const next = status === 'done'
+        ? { ...current, status, doneAt: now(), doneBy: who }
+        : { ...current, status, doneAt: null, doneBy: null };
+      return this.saveTodo(todos, current, next, status === 'done' ? 'todo-done' : 'todo-reopened', who, { text: current.text, owner: current.owner });
+    });
+  }
+
+  async editTodo(id, { text, due, clearDue = false, owner, actor = null } = {}) {
+    return this.mutateTodo(id, actor, async ({ who, todos, current }) => {
+      if (due !== undefined && clearDue) throw new Error('Pass either --due or --clear-due, not both.');
+      if (text === undefined && due === undefined && !clearDue && owner === undefined) {
+        throw new Error('Nothing to edit. Pass --text, --due, --clear-due, or --owner.');
+      }
+      const next = { ...current };
+      if (text !== undefined) {
+        if (!String(text).trim()) throw new Error('To-do text is required.');
+        next.text = String(text).trim();
+      }
+      if (due !== undefined) next.due = normalizeDueDate(due);
+      else if (clearDue) next.due = null;
+      if (owner !== undefined) {
+        const handle = normalizeHandle(owner);
+        if (!handle) throw new Error('A to-do owner is required.');
+        next.owner = handle;
+      }
+      const changes = {};
+      for (const field of ['text', 'due', 'owner']) {
+        if (next[field] !== current[field]) changes[field] = { from: current[field] ?? null, to: next[field] ?? null };
+      }
+      if (!Object.keys(changes).length) return { todo: decorateTodo(current), event: null, unchanged: true, changes: {} };
+      const result = await this.saveTodo(todos, current, next, 'todo-edited', who, { changes });
+      return { ...result, changes };
+    });
+  }
+
+  async removeTodo(id, { actor = null } = {}) {
+    return this.mutateTodo(id, actor, async ({ who, todos, current }) => {
+      await writeTodos(this.path, todos.filter((todo) => todo.id !== current.id));
+      const event = await this.appendEvent('todo-removed', {
+        actor: who,
+        data: { todoId: current.id, text: current.text, owner: current.owner, promotedTo: current.promotedTo ?? null },
+      });
+      return { todo: decorateTodo(current), event };
+    });
+  }
+
+  async promoteTodo(id, { type = 'task', labels = [], priority, parent = null, actor = null } = {}) {
+    return this.mutateTodo(id, actor, async ({ who, todos, current }) => {
+      if (current.promotedTo) throw new Error('To-do ' + current.id + ' was already promoted to ' + current.promotedTo + '.');
+      const created = await this.createTicketUnlocked({
+        title: current.text,
+        body: 'Promoted from to-do ' + current.id + ' (created by @' + current.createdBy + ').',
+        assignee: current.owner ?? null,
+        labels,
+        priority: priority ?? 'medium',
+        links: [todoLink(current.id)],
+        source: { type: 'crewboard-todo', todoId: current.id },
+        actor: who,
+        type,
+        parent,
+      });
+      const next = { ...current, promotedTo: created.ticket.id, promotedAt: now() };
+      try {
+        const saved = await this.saveTodo(todos, current, next, 'todo-promoted', who, { ticketId: created.ticket.id, owner: current.owner });
+        return { ...saved, ticket: created.ticket };
+      } catch (error) {
+        const rollbackFailures = [];
+        await writeTodos(this.path, todos).catch((failure) => rollbackFailures.push(failure));
+        await fs.unlink(path.join(this.ticketsPath, ticketFileName(created.ticket.id))).catch((failure) => {
+          if (failure.code !== 'ENOENT') rollbackFailures.push(failure);
+        });
+        const written = await this.readEvents().catch(() => []);
+        const revertedEventIds = written
+          .filter((event) => (event.action === 'ticket-created' && event.ticketId === created.ticket.id)
+            || (event.action === 'todo-promoted' && event.data?.todoId === current.id && event.data?.ticketId === created.ticket.id))
+          .map((event) => event.id);
+        await this.appendEvent('ticket-deleted', {
+          ticketId: created.ticket.id,
+          actor: who,
+          data: { reason: 'todo-promote-rolled-back', todoId: current.id, revertedEventIds },
+        }).catch((failure) => rollbackFailures.push(failure));
+        if (rollbackFailures.length) throw new AggregateError([error, ...rollbackFailures], 'Promoting to-do ' + current.id + ' failed and the rollback was incomplete.');
+        throw error;
+      }
+    });
+  }
+
   async inbox(agent, since = 0) {
     if (!agent?.trim()) throw new Error('An agent name is required. Pass --as <agent-name>.');
     const activity = await this.activity(since);
     const messages = activity.events.filter((event) => event.action === 'message-posted' && event.actor !== agent && event.data.message.mentions.includes(agent));
     const assignments = activity.events.filter((event) => event.action === 'ticket-assigned' && event.actor !== agent && event.data.assignee === agent);
-    return { agent, messages, assignments, cursor: activity.cursor };
+    const todos = await this.listTodos({ owner: agent });
+    return { agent, messages, assignments, todos, cursor: activity.cursor };
   }
 
 }

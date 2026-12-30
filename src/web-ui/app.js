@@ -7,6 +7,8 @@ const state = {
   filters: { text: '', type: '', assignee: '', label: '', priority: '', project: '' },
   expanded: {},
   detail: null,
+  todoOwner: '',
+  todoShowAll: false,
 };
 
 const TYPE_ICON = {
@@ -237,6 +239,57 @@ function renderProjects() {
     ${archived.length ? `<section class="panel"><h2>Archived</h2><div class="panel-grid">${archived.map((item) => `<article class="project-card"><h2>${escapeHtml(item.name)}</h2><button class="button" data-restore="${escapeHtml(item.id)}">Restore</button></article>`).join('')}</div></section>` : ''}`;
 }
 
+
+function todoOwnerOptions(item) {
+  const owners = new Set((item?.agents || []).map((agent) => agent.name));
+  for (const todo of item?.todos || []) if (todo.owner) owners.add(todo.owner);
+  return [...owners].sort();
+}
+
+function todoRow(item, todo) {
+  const checked = todo.status === 'done' ? 'checked' : '';
+  const promoted = Boolean(todo.promotedTo);
+  const due = todo.due
+    ? '<span class="chip ' + (todo.overdue ? 'todo-overdue' : '') + '">due ' + escapeHtml(todo.due) + (todo.overdue ? ' (overdue)' : '') + '</span>'
+    : '<span class="chip">no due date</span>';
+  const check = promoted
+    ? '<button type="button" class="todo-check todo-ticket-link" data-open-ticket="' + escapeHtml(todo.promotedTo) + '" data-project="' + escapeHtml(item.id) + '" title="Promoted to ticket ' + escapeHtml(todo.promotedTo) + '"><span class="todo-promoted-mark" aria-hidden="true">&#8599;</span><span class="todo-text">' + escapeHtml(todo.text) + '</span></button>'
+    : '<label class="todo-check"><input type="checkbox" data-todo-toggle="' + escapeHtml(todo.id) + '" data-todo-project="' + escapeHtml(item.id) + '" ' + checked + ' aria-label="Mark ' + escapeHtml(todo.text) + ' ' + (todo.status === 'done' ? 'open' : 'done') + '"><span class="todo-text">' + escapeHtml(todo.text) + '</span></label>';
+  return '<li class="todo-row ' + (todo.status === 'done' ? 'done' : '') + (promoted ? ' promoted' : '') + '">'
+    + check
+    + '<div class="todo-meta"><span class="todo-id">' + escapeHtml(todo.id) + '</span>'
+    + (todo.owner ? '<span class="chip">@' + escapeHtml(todo.owner) + '</span>' : '<span class="chip">no owner</span>')
+    + due
+    + (promoted ? '<span class="chip">promoted to ' + escapeHtml(todo.promotedTo) + '</span>' : '')
+    + '</div>'
+    + '<div class="actions todo-actions">'
+    + (promoted
+      ? '<button class="button ghost" data-open-ticket="' + escapeHtml(todo.promotedTo) + '" data-project="' + escapeHtml(item.id) + '">Open ticket</button>'
+      : '<button class="button" data-todo-promote="' + escapeHtml(todo.id) + '" data-todo-project="' + escapeHtml(item.id) + '">Promote</button>')
+    + '<button class="button ghost danger" data-todo-remove="' + escapeHtml(todo.id) + '" data-todo-project="' + escapeHtml(item.id) + '">Remove</button>'
+    + '</div></li>';
+}
+
+function renderTodos(item) {
+  if (!item) return '<section class="panel"><div class="empty">No approved projects.</div></section>';
+  const all = item.todos || [];
+  const owner = state.todoOwner;
+  const visible = all
+    .filter((todo) => state.todoShowAll || (todo.status === 'open' && !todo.promotedTo))
+    .filter((todo) => !owner || todo.owner === owner);
+  const owners = todoOwnerOptions(item);
+  const counts = new Map();
+  for (const todo of all.filter((todo) => todo.status === 'open' && !todo.promotedTo)) counts.set(todo.owner || '', (counts.get(todo.owner || '') || 0) + 1);
+  const overdue = visible.filter((todo) => todo.overdue).length;
+  return '<section class="panel todos-panel"><div class="todos-head"><div><h2>To-dos</h2><p>Quick items without a full ticket. Promote one to turn it into a task.</p></div>'
+    + '<div class="filters todos-filters"><label class="small" for="todo-owner">Owner</label><select id="todo-owner" data-todo-owner="true"><option value="">All handles</option>'
+    + owners.map((name) => '<option value="' + escapeHtml(name) + '" ' + (owner === name ? 'selected' : '') + '>@' + escapeHtml(name) + ' (' + (counts.get(name) || 0) + ' open)</option>').join('')
+    + '</select><label class="todo-show-all"><input type="checkbox" data-todo-show-all="true" ' + (state.todoShowAll ? 'checked' : '') + '> Show done and promoted</label></div></div>'
+    + '<form id="todo-form" class="todo-add" data-todo-project="' + escapeHtml(item.id) + '"><input name="text" placeholder="Add a to-do" required aria-label="To-do text"><input name="owner" list="todo-owner-list" placeholder="Owner handle" value="' + escapeHtml(owner || '') + '" aria-label="Owner handle"><datalist id="todo-owner-list">' + owners.map((name) => '<option value="' + escapeHtml(name) + '"></option>').join('') + '</datalist><input name="due" type="date" aria-label="Due date"><button class="button primary">Add</button></form>'
+    + '<p class="notice">' + visible.length + ' shown' + (overdue ? ', ' + overdue + ' overdue' : '') + (state.notice ? '. ' + escapeHtml(state.notice) : '') + '</p>'
+    + '<ul class="todo-list">' + (visible.map((todo) => todoRow(item, todo)).join('') || '<li class="empty">No to-dos' + (owner ? ' for @' + escapeHtml(owner) : '') + '.</li>') + '</ul></section>';
+}
+
 function renderNavigation() {
   const active = state.data?.projects || [];
   const pending = state.data?.pendingProjects || [];
@@ -252,12 +305,13 @@ function render() {
   }
   renderNavigation();
   const selected = project();
-  const titles = { board: 'Board', backlog: 'Backlog', tree: 'Structure', agents: 'Agents', projects: 'Projects' };
+  const titles = { board: 'Board', backlog: 'Backlog', tree: 'Structure', agents: 'Agents', todos: 'To-dos', projects: 'Projects' };
   const subtitle = {
     board: selected ? `${selected.name} · status columns` : 'Fleet overview',
     backlog: 'Ordered work list for the selected project',
     tree: 'Expandable project › story › task › subtask',
     agents: 'Roles and the board leader',
+    todos: 'Quick items by handle, with due dates and one-step promote to a ticket',
     projects: 'Approval and organization',
   }[state.view];
   let body = state.loading ? '<section class="loading">Loading board…</section>' : '';
@@ -266,9 +320,10 @@ function render() {
     else if (state.view === 'backlog') body = renderFilters(selected) + renderBacklog(selected);
     else if (state.view === 'tree') body = renderFilters(selected) + renderTree(selected);
     else if (state.view === 'agents') body = renderAgents(selected);
+    else if (state.view === 'todos') body = renderTodos(selected);
     else body = renderProjects();
   }
-  document.querySelector('#app').innerHTML = `<div class="topbar"><div><div class="breadcrumbs"><span>Crewboard</span><span>${escapeHtml(selected?.name || 'fleet')}</span><span>${escapeHtml(state.view)}</span></div><h1>${escapeHtml(titles[state.view])}</h1><p>${escapeHtml(subtitle)}</p></div><div class="actions">${selected && state.view !== 'projects' ? '<button class="button" data-open-new-ticket="true">New ticket</button>' : ''}<button class="button" data-refresh="true">Refresh</button></div></div>${body}`;
+  document.querySelector('#app').innerHTML = `<div class="topbar"><div><div class="breadcrumbs"><span>Crewboard</span><span>${escapeHtml(selected?.name || 'fleet')}</span><span>${escapeHtml(state.view)}</span></div><h1>${escapeHtml(titles[state.view])}</h1><p>${escapeHtml(subtitle)}</p></div><div class="actions">${selected && state.view !== 'projects' && state.view !== 'todos' ? '<button class="button" data-open-new-ticket="true">New ticket</button>' : ''}<button class="button" data-refresh="true">Refresh</button></div></div>${body}`;
   bindBoard();
 }
 
@@ -397,7 +452,19 @@ document.addEventListener('input', (event) => {
   render();
 });
 
-document.addEventListener('change', (event) => {
+document.addEventListener('change', async (event) => {
+  if (event.target.dataset.todoOwner) { state.todoOwner = event.target.value; render(); return; }
+  if (event.target.dataset.todoShowAll) { state.todoShowAll = event.target.checked; render(); return; }
+  if (event.target.dataset.todoToggle) {
+    try {
+      await api('/api/projects/' + event.target.dataset.todoProject + '/todos/' + encodeURIComponent(event.target.dataset.todoToggle), { method: 'PATCH', body: { status: event.target.checked ? 'done' : 'open', actor: 'captain-web' } });
+      state.notice = '';
+    } catch (error) {
+      state.notice = error.message;
+    }
+    await refresh();
+    return;
+  }
   const filter = event.target.dataset.filter;
   if (!filter) return;
   state.filters[filter] = event.target.value;
@@ -410,6 +477,15 @@ document.addEventListener('click', async (event) => {
   try {
     if (target.dataset.view) { state.view = target.dataset.view; render(); }
     else if (target.dataset.project && !target.dataset.openTicket && !target.dataset.quickStatus && !target.dataset.quickAssign && !target.dataset.quickPriority && !target.dataset.transfer) { state.projectId = target.dataset.project; state.view = 'board'; render(); }
+    else if (target.dataset.todoPromote) {
+      const result = await api('/api/projects/' + target.dataset.todoProject + '/todos/' + encodeURIComponent(target.dataset.todoPromote) + '/promote', { method: 'POST', body: { type: 'task', actor: 'captain-web' } });
+      state.notice = 'Promoted to ticket ' + result.ticket.id + '.';
+      await refresh();
+    } else if (target.dataset.todoRemove) {
+      if (!confirm('Remove this to-do?')) return;
+      await api('/api/projects/' + target.dataset.todoProject + '/todos/' + encodeURIComponent(target.dataset.todoRemove), { method: 'DELETE', body: { actor: 'captain-web' } });
+      await refresh();
+    }
     else if (target.dataset.refresh) await refresh();
     else if (target.dataset.closeModal) closeModal();
     else if (target.dataset.clearFilters) { state.filters = { text: '', type: '', assignee: '', label: '', priority: '', project: '' }; render(); }
@@ -486,6 +562,12 @@ document.addEventListener('submit', async (event) => {
       if (ticketId) await api(`/api/projects/${projectId}/tickets/${ticketId}`, { method: 'PATCH', body: form });
       else await api(`/api/projects/${projectId}/tickets`, { method: 'POST', body: { ...form, actor: 'captain-web' } });
       closeModal();
+      await refresh();
+    } else if (event.target.id === 'todo-form') {
+      event.preventDefault();
+      const form = Object.fromEntries(new FormData(event.target));
+      await api('/api/projects/' + event.target.dataset.todoProject + '/todos', { method: 'POST', body: { text: form.text, owner: form.owner || null, due: form.due || null, actor: 'captain-web' } });
+      state.notice = '';
       await refresh();
     } else if (event.target.id === 'message-form') {
       event.preventDefault();

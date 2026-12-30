@@ -33,6 +33,13 @@ Usage:
   crewboard edit <ticket-id> [--add-label <label>]... [--remove-label <label>]... [--priority <level>]
                  [--clear-priority] [--title <title>] [--body <text>] --as <agent>
   crewboard inbox --as <agent> [--since <cursor>]
+  crewboard todo add <text> [--owner <handle>] [--due <YYYY-MM-DD>] --as <handle>
+  crewboard todo list [--owner <handle>] [--all]
+  crewboard todo done <todo-id> --as <handle>
+  crewboard todo reopen <todo-id> --as <handle>
+  crewboard todo edit <todo-id> [--text <text>] [--due <YYYY-MM-DD> | --clear-due] [--owner <handle>] --as <handle>
+  crewboard todo promote <todo-id> [--type task|story|subtask] [--label <label>]... [--priority <level>] [--parent <id>] --as <handle>
+  crewboard todo remove <todo-id> --as <handle>
   crewboard activity [--since <cursor>]
   crewboard agents
   crewboard import tasks-axi <backlog.md> [--as <agent>]
@@ -62,7 +69,7 @@ function parseArguments(argv) {
       continue;
     }
     const key = value.slice(2);
-    if (key === 'json' || key === 'help' || key === 'all' || key === 'clear-priority') {
+    if (key === 'json' || key === 'help' || key === 'all' || key === 'clear-priority' || key === 'clear-due') {
       options[key] = true;
       continue;
     }
@@ -319,12 +326,81 @@ export async function run(argv, { cwd = process.cwd() } = {}) {
     const result = await postMessage(root, id, { author: options.as, body: messageParts.join(' '), mentions: optionList(options.mention), replyTo: options['reply-to'] });
     return render(result, { json, human: (value) => `Posted ${value.message.id} to ${value.ticket.id} as @${value.message.author}.` });
   }
+  if (command === 'todo') {
+    const [todoCommand, ...rest] = arguments_;
+    const todoUsage = 'Usage: crewboard todo <add|list|done|reopen|edit|promote|remove>. Run crewboard help.';
+    const board = await BoardStore.open(root);
+    const todoLine = (todo) => {
+      const box = todo.promotedTo ? '[>]' : todo.status === 'done' ? '[x]' : '[ ]';
+      const owner = todo.owner ? '  @' + todo.owner : '';
+      const due = todo.due ? '  due ' + todo.due + (todo.overdue ? ' (overdue)' : '') : '';
+      const promoted = todo.promotedTo ? '  promoted to ' + todo.promotedTo : '';
+      return todo.id + '  ' + box + '  ' + todo.text + owner + due + promoted;
+    };
+    if (todoCommand === 'add') {
+      const result = await board.addTodo({ text: rest.join(' '), owner: options.owner ?? null, due: options.due ?? null, actor: options.as });
+      return render(result, { json, human: (value) => 'Added ' + todoLine(value.todo) });
+    }
+    if (todoCommand === 'list') {
+      const todos = await board.listTodos({ owner: options.owner ?? null, all: Boolean(options.all) });
+      return render({ todos, owner: options.owner ?? null, all: Boolean(options.all) }, { json, human: (value) => {
+        const scope = (value.owner ? ' for @' + value.owner : '') + (value.all ? '' : ' (open)');
+        return value.todos.length ? 'To-dos' + scope + '\n' + value.todos.map(todoLine).join('\n') : 'No to-dos' + scope + '.';
+      } });
+    }
+    if (todoCommand === 'done' || todoCommand === 'reopen') {
+      const [id, ...extra] = rest;
+      if (!id || extra.length) throw new Error('Usage: crewboard todo ' + todoCommand + ' <todo-id> --as <handle>.');
+      const result = await board.setTodoStatus(id, todoCommand === 'done' ? 'done' : 'open', { actor: options.as });
+      return render(result, { json, human: (value) => value.unchanged
+        ? value.todo.id + ' is already ' + (todoCommand === 'done' ? 'done' : 'open') + '.'
+        : (todoCommand === 'done' ? 'Done ' : 'Reopened ') + todoLine(value.todo) });
+    }
+    if (todoCommand === 'edit') {
+      const [id, ...extra] = rest;
+      if (!id || extra.length) throw new Error('Usage: crewboard todo edit <todo-id> [--text <text>] [--due <YYYY-MM-DD> | --clear-due] [--owner <handle>] --as <handle>.');
+      for (const key of ['text', 'due', 'owner']) {
+        if (Array.isArray(options[key])) throw new Error('Pass --' + key + ' only once.');
+      }
+      const result = await board.editTodo(id, {
+        text: options.text,
+        due: options.due,
+        clearDue: Boolean(options['clear-due']),
+        owner: options.owner,
+        actor: options.as,
+      });
+      return render(result, { json, human: (value) => value.unchanged ? 'No changes to ' + value.todo.id + '.' : 'Edited ' + todoLine(value.todo) });
+    }
+    if (todoCommand === 'promote') {
+      const [id, ...extra] = rest;
+      if (!id || extra.length) throw new Error('Usage: crewboard todo promote <todo-id> [--type task] [--label <label>] [--priority <level>] [--parent <id>] --as <handle>.');
+      if (Array.isArray(options.priority) || Array.isArray(options.type) || Array.isArray(options.parent)) throw new Error('Pass --type, --priority, and --parent only once.');
+      const result = await board.promoteTodo(id, {
+        type: options.type || 'task',
+        labels: optionList(options.label),
+        priority: options.priority,
+        parent: options.parent || null,
+        actor: options.as,
+      });
+      return render(result, { json, human: (value) => 'Promoted ' + value.todo.id + ' to ticket ' + value.ticket.id + (value.ticket.assignee ? ' @' + value.ticket.assignee : '') + '.' });
+    }
+    if (todoCommand === 'remove') {
+      const [id, ...extra] = rest;
+      if (!id || extra.length) throw new Error('Usage: crewboard todo remove <todo-id> --as <handle>.');
+      const result = await board.removeTodo(id, { actor: options.as });
+      return render(result, { json, human: (value) => 'Removed ' + value.todo.id + '.' });
+    }
+    throw new Error(todoUsage);
+  }
   if (command === 'inbox') {
     const board = await BoardStore.open(root);
     const result = await board.inbox(options.as, options.since);
     return render(result, { json, human: (value) => {
       const entries = [...value.messages, ...value.assignments].sort((left, right) => left.cursor - right.cursor);
-      return entries.length ? `Inbox @${value.agent} through ${value.cursor}\n${entries.map(humanActivity).join('\n')}` : `Inbox @${value.agent} is clear through ${value.cursor}.`;
+      const head = entries.length ? `Inbox @${value.agent} through ${value.cursor}\n${entries.map(humanActivity).join('\n')}` : `Inbox @${value.agent} is clear through ${value.cursor}.`;
+      const todos = value.todos || [];
+      if (!todos.length) return head;
+      return head + `\n\nOpen to-dos @${value.agent} (${todos.length})\n` + todos.map((todo) => `${todo.id}  [ ]  ${todo.text}${todo.due ? `  due ${todo.due}${todo.overdue ? ' (overdue)' : ''}` : ''}`).join('\n');
     } });
   }
   if (command === 'activity') {
