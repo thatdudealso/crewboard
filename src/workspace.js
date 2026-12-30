@@ -414,9 +414,9 @@ export async function listWorkspace(filePath) {
     try {
       const board = await BoardStore.open(project.boardPath);
       const agents = await board.agents();
-      return { ...project, columns: board.config.columns, tickets: await board.listTickets(), agents: agents.agents, available: true };
+      return { ...project, columns: board.config.columns, tickets: await board.listTickets(), todos: await board.listTodos({ all: true }), agents: agents.agents, available: true };
     } catch (error) {
-      return { ...project, columns: [], tickets: [], available: false, error: error.message };
+      return { ...project, columns: [], tickets: [], todos: [], available: false, error: error.message };
     }
   }));
   return {

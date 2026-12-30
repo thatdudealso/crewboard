@@ -98,6 +98,13 @@ Every command accepts `--json`, which writes one structured JSON result to stdou
 | `crewboard comment <ticket-id> <message> --as <agent> [--mention <agent>] [--reply-to <message-id>]` | Add a threaded message. `@mentions` in the message are detected automatically. |
 | `crewboard edit <ticket-id> [--add-label <label>]... [--remove-label <label>]... [--priority <level>] [--clear-priority] [--title <title>] [--body <text>] --as <agent>` | Change labels, priority, title, or body on an existing ticket and record a `ticket-edited` activity event. |
 | `crewboard inbox --as <agent> [--since <cursor>]` | Read mentions and assignments addressed to one agent. |
+| `crewboard todo add <text> [--owner <handle>] [--due <YYYY-MM-DD>] --as <handle>` | Add a quick to-do. The owner defaults to the author. |
+| `crewboard todo list [--owner <handle>] [--all]` | List open to-dos, sorted by due date and then creation time, with overdue items flagged. `--all` includes done and promoted items. |
+| `crewboard todo done <todo-id> --as <handle>` | Check a to-do off. |
+| `crewboard todo reopen <todo-id> --as <handle>` | Reopen a done to-do. |
+| `crewboard todo edit <todo-id> [--text <text>] [--due <YYYY-MM-DD> \| --clear-due] [--owner <handle>] --as <handle>` | Change a to-do's text, due date, or owner. |
+| `crewboard todo promote <todo-id> [--type task] [--label <label>]... [--priority <level>] [--parent <id>] --as <handle>` | Create a ticket from a to-do in one step and mark the to-do promoted. |
+| `crewboard todo remove <todo-id> --as <handle>` | Delete a to-do. |
 | `crewboard activity [--since <cursor>]` | Poll every board event after a cursor. |
 | `crewboard import tasks-axi <backlog.md> [--as <agent>]` | Import and synchronize a tasks-axi Markdown backlog. |
 | `crewboard web [--workspace <file>] [--port <port>]` | Start the local captain-facing dark web board. |
@@ -107,6 +114,16 @@ Every command accepts `--json`, which writes one structured JSON result to stdou
 `crewboard edit` adds and removes labels without touching the others, and each label option can be repeated or take a comma-separated list. `--priority` accepts the same levels and aliases as `create`. `--clear-priority` resets priority to the default `medium`, because every ticket stores a priority. An edit that changes nothing writes no event.
 
 The default lifecycle is `inbox`, `ready`, `active`, `review`, and `done`. Set another comma-separated list at initialization when a project needs a different flow.
+
+## To-do list
+
+To-dos are lightweight items that do not need a full ticket. Each to-do stores an id, text, a checkbox state (`open` or `done`), an owner handle, an optional due date (`YYYY-MM-DD`), `createdBy`, and created and updated timestamps. They live in `.crewboard/todos.json` and use the same mutation lock and atomic writes as tickets. Every change records an activity event (`todo-added`, `todo-done`, `todo-reopened`, `todo-edited`, `todo-promoted`, `todo-removed`). To-do ids accept an unambiguous prefix or the trailing four-character suffix.
+
+`crewboard inbox --as <handle>` ends with a short list of that handle's open to-dos.
+
+Promoting a to-do creates a ticket whose title is the to-do text and whose assignee is the to-do owner. The ticket links back with `crewboard-todo:<todo-id>`, and the to-do records the new ticket id in `promotedTo`. A to-do can be promoted only once. Promoted and done to-dos are hidden from the default list and appear with `--all`.
+
+The web board has a To-dos view with checkbox toggling, an owner filter for each handle, due dates with overdue highlighting, an add form, and a Promote button.
 
 ## Storage and Git
 
@@ -118,6 +135,7 @@ Crewboard intentionally stores its state in ordinary project files:
   agents.json                agent names, roles, and descriptions (firstmate is leader)
   events/                    mergeable append-only activity records
   events.jsonl               legacy activity stream, read for compatibility
+  todos.json                 lightweight to-do list items
   tickets/
     premium-features-x4f2.md YAML-compatible frontmatter, body, and message log
 ```
